@@ -6,8 +6,8 @@ import { addDoc, collection, doc, getDoc, serverTimestamp, setDoc } from "fireba
 import { auth, db } from "@/lib/firebase";
 
 export default function MessageSellerButton({ sellerUid, listingId }: { sellerUid: string; listingId: string }) {
-  const [uid, setUid] = useState(""); const [paid, setPaid] = useState(false); const [checking, setChecking] = useState(true); const [open, setOpen] = useState(false); const [sending, setSending] = useState(false); const [note, setNote] = useState("");
-  useEffect(() => { if (!auth || !db) { setChecking(false); return; } return onAuthStateChanged(auth, async (user) => { setUid(user?.uid ?? ""); if (!user) { setPaid(false); setChecking(false); return; } try { await reload(user); await user.getIdToken(true); const member = await getDoc(doc(db!, "users", user.uid)); setPaid(member.data()?.membershipStatus === "active" && user.emailVerified); } catch { setPaid(false); } finally { setChecking(false); } }); }, []);
+  const [uid, setUid] = useState(""); const [paid, setPaid] = useState(false); const [checking, setChecking] = useState(Boolean(auth && db)); const [open, setOpen] = useState(false); const [sending, setSending] = useState(false); const [note, setNote] = useState("");
+  useEffect(() => { if (!auth || !db) return; return onAuthStateChanged(auth, async (user) => { setUid(user?.uid ?? ""); if (!user) { setPaid(false); setChecking(false); return; } try { await reload(user); await user.getIdToken(true); const member = await getDoc(doc(db!, "users", user.uid)); setPaid(member.data()?.membershipStatus === "active" && user.emailVerified); } catch { setPaid(false); } finally { setChecking(false); } }); }, []);
   if (!sellerUid) return <button className="button primary full" disabled>Satıcı iletişimi hazırlanıyor</button>;
   if (checking) return <button className="button primary full" disabled>Üyelik durumu kontrol ediliyor…</button>;
   if (!uid || !paid) return <Link className="button primary full" href={!uid ? "/uye-ol" : "/odeme"}>{!uid ? "Üye ol ve satıcıyla iletişime geç" : "Mesajlaşmayı aç · 350 TL"}</Link>;

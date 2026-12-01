@@ -4,24 +4,46 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function verified() { return signedIn() && request.auth.token.email_verified == true; }
     function userRecord() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
-    function paid() { return verified() && userRecord().data.membershipStatus == 'active'; }
-    function administrator() { return signedIn() && request.auth.token.admin == true; }
+    function paid() {
+      return verified() && userRecord().data.membershipStatus == 'active'
+        && userRecord().data.get('membershipExpiresAt', request.time + duration.value(1, 's')) > request.time;
+    }
+    function administrator() { return verified() && request.auth.token.admin == true; }
+
+    function listingFields() {
+      let data = request.resource.data;
+      return data.title is string && data.title.size() >= 4 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 5000
+        && data.category is string && data.category.size() <= 100
+        && data.city is string && data.city.size() > 0 && data.city.size() <= 80
+        && data.quantity is int && data.quantity > 0 && data.quantity <= 1000000
+        && data.minimumOrder is int && data.minimumOrder > 0 && data.minimumOrder <= data.quantity
+        && data.pricePerUnit is number && data.pricePerUnit >= 0 && data.pricePerUnit <= 1000000
+        && data.currency == 'TRY'
+        && data.photos is list && data.photos.size() <= 8
+        && data.get('kind', 'sale') in ['sale', 'purchase', 'bulk_sale', 'bulk_purchase', 'scrap_purchase', 'transport', 'transport_request', 'manufacturing'];
+    }
 
     match /listings/{listingId} {
       allow read: if resource.data.status == 'active' || (signedIn() && resource.data.ownerUid == request.auth.uid) || administrator();
       allow create: if paid() && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.status == 'pending_review'
+        && request.resource.data.get('sellerUid', request.auth.uid) == request.auth.uid
+        && request.resource.data.status in ['draft', 'pending_review']
         && request.resource.data.createdAt == request.time
-        && request.resource.data.quantity is int && request.resource.data.quantity >= 0
-        && request.resource.data.minimumOrder is int && request.resource.data.minimumOrder > 0
-        && request.resource.data.pricePerUnit is number && request.resource.data.pricePerUnit >= 0
-        && request.resource.data.currency == 'TRY'
-        && request.resource.data.photos is list && request.resource.data.photos.size() <= 8
-        && request.resource.data.keys().hasOnly(['ownerUid', 'sellerUid', 'title', 'category', 'dimensions', 'condition', 'quality', 'description', 'photos', 'quantity', 'minimumOrder', 'pricePerUnit', 'currency', 'vatIncluded', 'city', 'district', 'delivery', 'deliveryTime', 'status', 'createdAt', 'updatedAt']);
-      allow update: if (paid() && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == resource.data.ownerUid
-        && request.resource.data.status in ['pending_review', 'paused']
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'category', 'dimensions', 'condition', 'quality', 'description', 'photos', 'quantity', 'minimumOrder', 'pricePerUnit', 'currency', 'vatIncluded', 'city', 'district', 'delivery', 'deliveryTime', 'status', 'updatedAt'])) || administrator();
+        && request.resource.data.updatedAt == request.time
+        && listingFields()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'sellerUid', 'kind', 'title', 'category', 'dimensions', 'condition', 'quality', 'description', 'photos', 'quantity', 'minimumOrder', 'pricePerUnit', 'currency', 'vatIncluded', 'city', 'district', 'delivery', 'deliveryTime', 'status', 'createdAt', 'updatedAt']);
+      allow update: if paid() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && (
+          (request.resource.data.status in ['draft', 'pending_review'] && resource.data.status in ['draft', 'rejected']
+            && listingFields() && request.resource.data.quantity >= resource.data.get('reservedQuantity', 0)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kind', 'title', 'category', 'dimensions', 'condition', 'quality', 'description', 'photos', 'quantity', 'minimumOrder', 'pricePerUnit', 'currency', 'vatIncluded', 'city', 'district', 'delivery', 'deliveryTime', 'status', 'updatedAt']))
+          || (resource.data.status == 'active' && request.resource.data.status == 'paused'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (resource.data.status == 'paused' && request.resource.data.status == 'pending_review'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
       allow delete: if false;
     }
 
@@ -30,8 +52,94 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /users/{uid}/favorites/{listingId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['createdAt']) && request.resource.data.createdAt == request.time
+        && get(/databases/$(database)/documents/listings/$(listingId)).data.status == 'active';
+    }
+    match /users/{uid}/notifications/{noticeId} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.read == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+
+    match /companies/{uid} {
+      allow read: if resource.data.published == true || (signedIn() && uid == request.auth.uid) || administrator();
+      function publicFields() {
+        let data = request.resource.data;
+        return data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+          && data.city is string && data.city.size() > 0 && data.city.size() <= 80
+          && data.district is string && data.district.size() <= 80
+          && data.description is string && data.description.size() <= 1500
+          && data.published is bool && data.updatedAt == request.time;
+      }
+      allow create: if paid() && uid == request.auth.uid && publicFields()
+        && request.resource.data.keys().hasOnly(['name', 'city', 'district', 'description', 'published', 'updatedAt']);
+      allow update: if paid() && uid == request.auth.uid && publicFields()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'city', 'district', 'description', 'published', 'updatedAt']);
+    }
+
+    match /accountProfiles/{uid} {
+      allow read: if signedIn() && uid == request.auth.uid;
+      allow create, update: if signedIn() && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['fullName', 'phone', 'city', 'district', 'companyName', 'accountType', 'acceptedTermsAt', 'privacyNoticeAt', 'marketingOptIn'])
+        && request.resource.data.fullName is string && request.resource.data.fullName.size() <= 120
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 30
+        && request.resource.data.city is string && request.resource.data.city.size() <= 80
+        && request.resource.data.district is string && request.resource.data.district.size() <= 80
+        && request.resource.data.companyName is string && request.resource.data.companyName.size() <= 120
+        && request.resource.data.accountType in ['user', 'trader', 'manufacturer', 'factory', 'transporter', 'supplier', 'warehouse']
+        && request.resource.data.marketingOptIn is bool
+        && request.resource.data.privacyNoticeAt == request.time && request.resource.data.acceptedTermsAt == request.time;
+    }
+
+    match /business/{uid}/{type}/{rowId} {
+      function owner() { return paid() && uid == request.auth.uid; }
+      function validCustomer() {
+        let data = request.resource.data;
+        return data.keys().hasOnly(['name', 'contact', 'phone', 'email', 'city', 'status', 'notes', 'updatedAt'])
+          && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+          && data.contact is string && data.contact.size() <= 120
+          && data.phone is string && data.phone.size() <= 40
+          && data.email is string && data.email.size() <= 254
+          && data.city is string && data.city.size() <= 80
+          && data.status in ['potential', 'contacted', 'offered', 'negotiation', 'active', 'inactive']
+          && data.notes is string && data.notes.size() <= 1500 && data.updatedAt == request.time;
+      }
+      allow read: if owner() && type in ['inventory', 'movements', 'customers', 'warehouses', 'finance'];
+      allow create, update: if owner() && type == 'customers' && validCustomer();
+    }
+
+    match /subscriptionPlans/{planId} {
+      allow read: if resource.data.enabled == true || administrator();
+    }
+
+    match /offers/{offerId} {
+      allow read: if paid() && request.auth.uid in resource.data.participantUids;
+      match /revisions/{revisionId} {
+        allow read: if paid() && request.auth.uid in get(/databases/$(database)/documents/offers/$(offerId)).data.participantUids;
+      }
+    }
+    match /orders/{orderId} {
+      allow read: if paid() && request.auth.uid in resource.data.participantUids;
+      match /history/{eventId} {
+        allow read: if paid() && request.auth.uid in get(/databases/$(database)/documents/orders/$(orderId)).data.participantUids;
+      }
+    }
+    match /auditLogs/{eventId} {
+      allow read: if administrator();
+    }
+    match /listingReports/{reportId} {
+      allow read: if administrator() || (signedIn() && request.auth.uid == resource.data.reporterUid);
+    }
+    match /companyReviews/{reviewId} {
+      allow read: if true;
+    }
+
     match /sellerProfiles/{uid} {
-      allow read: if paid() || (signedIn() && request.auth.uid == uid) || administrator();
+      allow read: if (signedIn() && request.auth.uid == uid) || administrator();
       allow create: if paid() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['companyName', 'description', 'city', 'district', 'logoUrl', 'phone', 'email', 'address', 'taxOffice', 'taxNumber', 'contactName']);
       allow update: if paid() && request.auth.uid == uid
@@ -41,30 +149,20 @@ service cloud.firestore {
 
     match /conversations/{conversationId} {
       allow read: if paid() && request.auth.uid in resource.data.participantUids;
-      allow create: if paid() && request.auth.uid in request.resource.data.participantUids
-        && request.resource.data.participantUids.size() == 2
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.keys().hasOnly(['participantUids', 'createdBy', 'listingId', 'createdAt'])
-        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.status == 'active'
-        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerUid in request.resource.data.participantUids;
-      allow update, delete: if false;
+      allow write: if false;
       match /messages/{messageId} {
         function participant() {
           let conversation = get(/databases/$(database)/documents/conversations/$(conversationId));
           return paid() && request.auth.uid in conversation.data.participantUids;
         }
         allow read: if participant();
-        allow create: if participant() && request.resource.data.senderUid == request.auth.uid
-          && request.resource.data.keys().hasOnly(['senderUid', 'body', 'createdAt'])
-          && request.resource.data.body is string && request.resource.data.body.size() > 0
-          && request.resource.data.body.size() <= 5000;
-        allow update, delete: if false;
+        allow write: if false;
       }
     }
 
     match /campaigns/{campaignId} {
-      allow read: if resource.data.status == 'active';
-      allow write: if administrator();
+      allow read: if administrator() || resource.data.status == 'active';
+      allow write: if false;
     }
     match /adSlots/{slotId} {
       allow read: if resource.data.enabled == true;

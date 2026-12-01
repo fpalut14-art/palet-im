@@ -11,3 +11,7 @@ coverage/
 .env.*
 !.env.example
 *.log
+.local/
+*.tsbuildinfo
+infrastructure/functions/lib/
+apps/admin/next-env.d.ts

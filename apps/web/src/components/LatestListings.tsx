@@ -1,12 +1,26 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-type Listing = { id: string; title?: string; dimensions?: string; city?: string; condition?: string; pricePerUnit?: number; currency?: string; boostedUntil?: { toDate(): Date } };
+import type { Listing } from "@/lib/catalog";
+import { sampleCatalog, useSampleCatalog } from "@/lib/demo-catalog";
+import ListingCard from "./ListingCard";
+
 export default function LatestListings() {
-  const [list, setList] = useState<Listing[]>([]);
-  useEffect(() => { if (!db) return; getDocs(query(collection(db, "listings"), where("status", "==", "active"), orderBy("createdAt", "desc"), limit(3))).then((s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() }) as Listing))).catch(() => setList([])); }, []);
-  if (!list.length) return <div className="empty-listings"><div className="empty-symbol">⌕</div><strong>Henüz aktif ilan yok</strong><span>İlanlar yayınlandıkça bu alanda görünecek.</span><Link className="button outline" href="/ilanlar">Pazaryerine git</Link></div>;
-  return <div className="listing-cards">{list.map((x) => <article className="listing-card" key={x.id}><Link href={`/ilan/${x.id}`} className="listing-card-img">▤{x.boostedUntil && x.boostedUntil.toDate() > new Date() && <span className="boost-badge">ÖNE ÇIKAN</span>}</Link><div className="listing-card-body"><Link href={`/ilan/${x.id}`}><h3>{x.title || "Palet ilanı"}</h3></Link><p>{x.dimensions || "Ölçü belirtilmemiş"} · {x.condition || "Durum belirtilmemiş"}</p><p>{x.city || "Türkiye"}</p>{typeof x.pricePerUnit === "number" && <strong>{new Intl.NumberFormat("tr-TR", { style: "currency", currency: x.currency || "TRY" }).format(x.pricePerUnit)} / adet</strong>}</div></article>)}</div>;
+  const [list, setList] = useState<Listing[]>(useSampleCatalog ? sampleCatalog.slice(0, 3) : []);
+  const [state, setState] = useState(db && !useSampleCatalog ? "loading" : "ready");
+  useEffect(() => {
+    if (!db || useSampleCatalog) return;
+    let mounted = true;
+    getDocs(query(collection(db, "listings"), where("status", "==", "active"), orderBy("createdAt", "desc"), limit(3)))
+      .then((snap) => { if (mounted) { setList(snap.docs.map((doc) => ({ ...doc.data(), id: doc.id }) as Listing)); setState("ready"); } })
+      .catch(() => { if (mounted) setState("error"); });
+    return () => { mounted = false; };
+  }, []);
+  if (state === "loading") return <div className="listing-empty" role="status">İlanlar yükleniyor…</div>;
+  if (state === "error" || !db && !useSampleCatalog) return <div className="listing-empty" role="status">İlan bağlantısı şu anda kullanılamıyor.</div>;
+  if (!list.length) return <div className="empty-listings"><strong>Henüz aktif ilan yok</strong><Link className="button outline" href="/ilan-ver">İlan ver</Link></div>;
+  return <div className="listing-cards">{list.map((item) => <ListingCard item={item} key={item.id} />)}</div>;
 }

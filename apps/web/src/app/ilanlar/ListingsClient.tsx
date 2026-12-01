@@ -3,35 +3,107 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
-import { db, firebaseReady } from "@/lib/firebase";
+import { collection, getDocs, limit, orderBy, query, startAfter, where, type QueryDocumentSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { categories, cities, kinds, matchesListing, type Listing } from "@/lib/catalog";
+import { sampleCatalog, useSampleCatalog } from "@/lib/demo-catalog";
+import ListingCard from "@/components/ListingCard";
+import SiteHeader from "@/components/SiteHeader";
 
-type Listing = { id: string; title: string; category: string; dimensions?: string; city?: string; district?: string; condition?: string; pricePerUnit?: number; currency?: string; quantity?: number; sellerUid?: string; boostedUntil?: { toDate(): Date } };
-const categories = ["Tümü", "Sıfır ahşap palet", "İkinci el ahşap palet", "Tamirli palet", "Euro palet", "EPAL palet", "Plastik palet", "Metal palet", "Palet tahtası"];
-const cities = ["Tüm şehirler", "İstanbul", "Kocaeli", "Bursa", "İzmir", "Ankara", "Konya", "Gaziantep"];
+const pageSize = 50;
+async function loadPage(cursor?: QueryDocumentSnapshot) {
+  if (!db) return [];
+  const base = query(collection(db, "listings"), where("status", "==", "active"), orderBy("createdAt", "desc"), limit(pageSize));
+  return (await getDocs(cursor ? query(base, startAfter(cursor)) : base)).docs;
+}
+
 export default function ListingsPage() {
-  const searchParams = useSearchParams();
-  const initial = searchParams.get("q") ?? "";
-  const [items, setItems] = useState<Listing[]>([]); const [loading, setLoading] = useState(Boolean(db)); const [error, setError] = useState("");
-  const [term, setTerm] = useState(initial); const [draft, setDraft] = useState(initial); const [category, setCategory] = useState("Tümü"); const [city, setCity] = useState("Tüm şehirler"); const [sort, setSort] = useState("newest");
+  const params = useSearchParams();
+  return <SearchResults key={params.toString()} term={params.get("q") ?? ""} initialCity={params.get("sehir") ?? ""}
+    initialCategory={params.get("kategori") ?? ""} initialKind={params.get("tur") ?? ""} />;
+}
+
+function SearchResults({ term, initialCity, initialCategory, initialKind }: {
+  term: string; initialCity: string; initialCategory: string; initialKind: string;
+}) {
+  const [items, setItems] = useState<Listing[]>(useSampleCatalog ? sampleCatalog : []);
+  const [cursor, setCursor] = useState<QueryDocumentSnapshot>();
+  const [loading, setLoading] = useState(Boolean(db && !useSampleCatalog));
+  const [error, setError] = useState("");
+  const [city, setCity] = useState(initialCity);
+  const [category, setCategory] = useState(initialCategory);
+  const [kind, setKind] = useState(initialKind);
+  const [sort, setSort] = useState("newest");
+  const [dimensions, setDimensions] = useState("");
+  const [minimum, setMinimum] = useState("");
+  const [budget, setBudget] = useState("");
   useEffect(() => {
-    if (!db) return;
-    getDocs(query(collection(db, "listings"), where("status", "==", "active"), orderBy("createdAt", "desc"), limit(100)))
-      .then((result) => setItems(result.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as Listing)))
-      .catch(() => setError("İlanlar yüklenemedi. Firebase Firestore kurallarını ve ilan dizinini kontrol edin."))
-      .finally(() => setLoading(false));
+    if (!db || useSampleCatalog) return;
+    let mounted = true;
+    loadPage().then((docs) => {
+      if (!mounted) return;
+      setItems(docs.map((doc) => ({ ...doc.data(), id: doc.id }) as Listing));
+      setCursor(docs.length === pageSize ? docs.at(-1) : undefined);
+    }).catch(() => { if (mounted) setError("İlanlar yüklenemedi."); })
+      .finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
   }, []);
+
+  async function loadMore() {
+    setLoading(true);
+    setError("");
+    try {
+      const docs = await loadPage(cursor);
+      setItems((previous) => [...previous, ...docs.map((doc) => ({ ...doc.data(), id: doc.id }) as Listing)]);
+      setCursor(docs.length === pageSize ? docs.at(-1) : undefined);
+    } catch {
+      setError("İlanlar yüklenemedi.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const filtered = useMemo(() => {
-    const q = term.trim().toLocaleLowerCase("tr-TR");
-    const list = items.filter((x) => (category === "Tümü" || x.category === category) && (city === "Tüm şehirler" || x.city === city) && (!q || `${x.title} ${x.dimensions ?? ""} ${x.city ?? ""} ${x.district ?? ""}`.toLocaleLowerCase("tr-TR").includes(q)));
-    if (sort === "price-asc") list.sort((a, b) => (a.pricePerUnit ?? Infinity) - (b.pricePerUnit ?? Infinity));
-    if (sort === "price-desc") list.sort((a, b) => (b.pricePerUnit ?? -1) - (a.pricePerUnit ?? -1));
-    return list;
-  }, [items, term, category, city, sort]);
-  return <><header className="site-header"><div className="container header-inner"><Link className="brand" href="/">PALET<span>ÇİM</span></Link><nav className="main-nav"><Link href="/ilanlar">İlanlar</Link><Link href="/#kategoriler">Kategoriler</Link><Link href="/#nasil-calisir">Nasıl çalışır?</Link></nav><div className="header-actions"><Link className="login-link" href="/giris">Giriş yap</Link><Link className="button primary small-button" href="/uye-ol">Üye ol · 350 TL</Link></div></div></header>
-    <main><section className="listing-top"><div className="container"><div className="eyebrow dark">PALETÇİM PAZARYERİ</div><h1>Palet ilanları</h1><p className="muted">Aktif ilanları ürün, ölçü ve teslimat konumuna göre karşılaştırın.</p><form className="listing-search" onSubmit={(e) => { e.preventDefault(); setTerm(draft.trim()); }}><input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Palet türü, ölçü veya şehir"/><button className="button primary">Ara</button></form></div></section>
-      <section className="container listing-layout"><aside className="filters"><h3>Filtreler</h3><label>Palet türü<select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((x) => <option key={x}>{x}</option>)}</select></label><label>Şehir<select value={city} onChange={(e) => setCity(e.target.value)}>{cities.map((x) => <option key={x}>{x}</option>)}</select></label><label>Ölçü<input className="filter-input" placeholder="Örn. 80×120" value={draft} onChange={(e) => { setDraft(e.target.value); setTerm(e.target.value); }}/></label></aside>
-        <div><div className="listing-results-head"><strong>{loading ? "İlanlar yükleniyor…" : `${filtered.length} ilan`}</strong><select aria-label="Sıralama" value={sort} onChange={(e) => setSort(e.target.value)}><option value="newest">En yeni</option><option value="price-asc">Fiyat: artan</option><option value="price-desc">Fiyat: azalan</option></select></div>
-          {!firebaseReady ? <div className="listing-empty"><strong>İlan altyapısı hazırlanıyor</strong><p>Canlı ilanları görmek için Firebase bağlantı bilgileri ve Firestore veritabanı yapılandırılmalıdır.</p></div> : loading ? <div className="listing-empty">Aktif ilanlar getiriliyor…</div> : error ? <div className="listing-empty"><strong>Bağlantı sorunu</strong><p>{error}</p></div> : filtered.length === 0 ? <div className="listing-empty"><div><strong>Bu filtrelerde henüz aktif ilan yok</strong><p>Başka bir palet türü veya şehir deneyin. İlanlar sisteme eklendikçe burada listelenecek.</p><Link className="button outline" href="/">Ana sayfaya dön</Link></div></div> : <div className="listing-cards">{filtered.map((item) => { const boosted = item.boostedUntil && item.boostedUntil.toDate() > new Date(); return <article className="listing-card" key={item.id}><Link href={`/ilan/${item.id}`} className="listing-card-img">▤{boosted && <span className="boost-badge">ÖNE ÇIKAN İLAN</span>}</Link><div className="listing-card-body"><h3><Link href={`/ilan/${item.id}`}>{item.title}</Link></h3><p>{item.dimensions ?? "Ölçü belirtilmemiş"} · {item.condition ?? "Durum belirtilmemiş"}</p><p>{item.city ?? "Konum belirtilmemiş"}{item.district ? `, ${item.district}` : ""} · Stok: {item.quantity ?? "Sorunuz"}</p>{typeof item.pricePerUnit === "number" ? <strong>{new Intl.NumberFormat("tr-TR", { style: "currency", currency: item.currency ?? "TRY" }).format(item.pricePerUnit)} / adet</strong> : <strong>Fiyat için teklif isteyin</strong>}<Link className="button outline" href={`/ilan/${item.id}`}>İlanı incele</Link></div></article>; })}</div>}
-        </div></section></main><footer className="site-footer"><div className="container footer-inner"><Link className="brand" href="/">PALET<span>ÇİM</span></Link><span>Palet Ticaretinin Dijital Merkezi</span><small>© 2026 PALETÇİM</small></div></footer></>;
+    const rows = items.filter((item) => (!category || item.category === category) && (!city || item.city === city) &&
+      (!kind || (item.kind ?? "sale") === kind) && matchesListing(item, term) &&
+      (!dimensions || matchesListing({ ...item, title: "", category: "", city: "", district: "", description: "" }, dimensions)) &&
+      (!minimum || (item.quantity ?? 0) >= Number(minimum)) &&
+      (!budget || (item.pricePerUnit ?? Infinity) <= Number(budget)));
+    if (sort === "price-asc") rows.sort((a, b) => (a.pricePerUnit ?? Infinity) - (b.pricePerUnit ?? Infinity));
+    if (sort === "price-desc") rows.sort((a, b) => (b.pricePerUnit ?? -1) - (a.pricePerUnit ?? -1));
+    if (term) rows.sort((a, b) => Number(Boolean(b.boostedUntil && b.boostedUntil.toDate() > new Date())) -
+      Number(Boolean(a.boostedUntil && a.boostedUntil.toDate() > new Date())));
+    return rows;
+  }, [items, category, city, kind, sort, term, dimensions, minimum, budget]);
+
+  return <><SiteHeader /><main>
+    <section className="listing-top"><div className="container">
+      <h1>Palet ilanları</h1><p className="muted">İlanları ürün, miktar ve teslimat konumuna göre karşılaştırın.</p>
+      {category === "Nakliye" && <Link className="text-link" href="/ilan-ver?tur=transport_request">Nakliye talebi oluştur</Link>}
+      <form className="listing-search" action="/ilanlar">
+        <input name="q" type="search" defaultValue={term} placeholder="Palet türü, ölçü veya şehir" aria-label="İlanlarda ara" />
+        <input type="hidden" name="sehir" value={city} /><input type="hidden" name="kategori" value={category} />
+        <input type="hidden" name="tur" value={kind} /><button className="button primary">Ara</button>
+      </form>
+    </div></section>
+    <section className="container listing-layout">
+      <aside className="filters"><h2>Filtreler</h2>
+        <label>Kategori<select value={category} onChange={(e) => setCategory(e.target.value)}><option value="">Tümü</option>{categories.map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label>Şehir<select value={city} onChange={(e) => setCity(e.target.value)}><option value="">Tüm Türkiye</option>{cities.map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label>İlan türü<select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Tümü</option>{Object.entries(kinds).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        <label>Ölçü<input className="filter-input" value={dimensions} onChange={(e) => setDimensions(e.target.value)} placeholder="80×120" /></label>
+        <label>Minimum adet<input className="filter-input" type="number" min="1" value={minimum} onChange={(e) => setMinimum(e.target.value)} /></label>
+        <label>En yüksek birim fiyat (TL)<input className="filter-input" type="number" min="1" value={budget} onChange={(e) => setBudget(e.target.value)} /></label>
+      </aside>
+      <div>
+        <div className="listing-results-head"><strong aria-live="polite">{filtered.length} ilan{cursor && " · yüklenen kayıtlar"}</strong><select aria-label="Sıralama" value={sort} onChange={(e) => setSort(e.target.value)}><option value="newest">En yeni</option><option value="price-asc">Fiyat: artan</option><option value="price-desc">Fiyat: azalan</option></select></div>
+        {!db && !useSampleCatalog && <div className="listing-empty">İlan bağlantısı yapılandırılmadı.</div>}
+        {error && <p className="error" role="alert">{error} <button type="button" className="text-link" onClick={loadMore}>Tekrar dene</button></p>}
+        {filtered.length > 0 && <div className="listing-cards">{filtered.map((item) => <ListingCard key={item.id} item={item} />)}</div>}
+        {loading && <p role="status">İlanlar yükleniyor…</p>}
+        {!loading && !error && (db || useSampleCatalog) && !filtered.length && <div className="listing-empty">Yüklenen ilanlarda bu filtrelerle eşleşen kayıt bulunamadı.</div>}
+        {cursor && <button className="button outline load-more" type="button" onClick={loadMore} disabled={loading}>Daha fazla ilan yükle</button>}
+      </div>
+    </section>
+  </main></>;
 }

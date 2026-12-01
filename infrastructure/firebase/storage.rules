@@ -2,20 +2,32 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function signedIn() { return request.auth != null; }
+    function activeMember() {
+      let member = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+      return member.membershipStatus == 'active'
+        && (!('membershipExpiresAt' in member) || member.membershipExpiresAt > request.time);
+    }
     function paid() {
       return signedIn() && request.auth.token.email_verified == true
-        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.membershipStatus == 'active';
+        && activeMember();
     }
     match /listingPhotos/{listingId}/{fileName} {
       function listing() { return firestore.get(/databases/(default)/documents/listings/$(listingId)); }
-      allow read: if listing().data.status == 'active' || (signedIn() && listing().data.ownerUid == request.auth.uid);
-      allow write: if paid() && listing().data.ownerUid == request.auth.uid
-        && listing().data.status in ['pending_review', 'paused']
+      function visible() {
+        let record = listing().data;
+        return (signedIn() && record.ownerUid == request.auth.uid) || record.status == 'active';
+      }
+      function editable() {
+        let record = listing().data;
+        return record.ownerUid == request.auth.uid && record.status in ['draft', 'pending_review', 'paused'];
+      }
+      allow read: if visible();
+      allow create, update: if paid() && editable()
         && request.resource.size < 8 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
     match /sellerProfiles/{uid}/{fileName} {
-      allow read: if paid() || (signedIn() && request.auth.uid == uid);
+      allow read: if signedIn() && request.auth.uid == uid;
       allow write: if paid() && request.auth.uid == uid && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
     }

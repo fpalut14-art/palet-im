@@ -6,7 +6,20 @@ import { auth } from "firebase-functions/v1";
 
 initializeApp();
 const db = getFirestore();
-const REGISTRATION_FEE_KURUŞ = 35_000;
+export {
+  startListingConversation, moderateListing, createOffer, respondToOffer, createOrderFromOffer, updateOrder,
+  marketSaleStats, recordStockMovement, createWarehouse, recordFinancialEntry, saveCampaign, updateCommercialPlan,
+  notifyChatMessage, sendConversationMessage, submitListingReport, resolveListingReport, reviewOrder, suggestListingDescription, adminOverview, sellerSummary,
+} from "./marketplace";
+
+async function registrationFee() {
+  const plan = await db.doc("subscriptionPlans/commercial").get();
+  const price = plan.get("priceKurus");
+  if (!Number.isSafeInteger(price) || price <= 0 || plan.get("currency") !== "TRY" || plan.get("enabled") !== true) {
+    throw new HttpsError("failed-precondition", "Ticari üyelik planı yapılandırılmadı.");
+  }
+  return price as number;
+}
 
 // The payment provider is intentionally an interface. A membership is activated only
 // by a provider adapter that validates that provider's signed webhook.
@@ -26,7 +39,6 @@ export const initializeNewMember = auth.user().onCreate(async (user) => {
       uid: user.uid,
       email: user.email ?? null,
       membershipStatus: "pending_payment",
-      registrationFeeKurus: REGISTRATION_FEE_KURUŞ,
       currency: "TRY",
       emailVerified: user.emailVerified,
       createdAt: FieldValue.serverTimestamp(),
@@ -34,20 +46,21 @@ export const initializeNewMember = auth.user().onCreate(async (user) => {
   });
 });
 
-export const createRegistrationCheckout = onCall({ enforceAppCheck: true }, async (request) => {
+export const createRegistrationCheckout = onCall({ enforceAppCheck: true, region: "europe-west1" }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Önce hesabınıza giriş yapın.");
   if (request.auth.token.email_verified !== true) throw new HttpsError("failed-precondition", "Ödeme öncesinde e-posta adresinizi doğrulayın.");
   const uid = request.auth.uid;
   const member = await db.doc(`users/${uid}`).get();
   if (member.data()?.membershipStatus === "active") return { status: "active" };
   const provider = getCheckoutProvider();
-  const checkout = await provider.createHostedCheckout({ uid, email: String(request.auth.token.email ?? ""), amountKurus: REGISTRATION_FEE_KURUŞ, currency: "TRY", idempotencyKey: `registration-${uid}` });
+  const amountKurus = await registrationFee();
+  const checkout = await provider.createHostedCheckout({ uid, email: String(request.auth.token.email ?? ""), amountKurus, currency: "TRY", idempotencyKey: `registration-${uid}` });
   const payment = db.collection("payments").doc();
-  await payment.set({ uid, type: "registration", amountKurus: REGISTRATION_FEE_KURUŞ, currency: "TRY", status: "pending", providerReference: checkout.providerReference, createdAt: FieldValue.serverTimestamp() });
+  await payment.set({ uid, type: "registration", amountKurus, currency: "TRY", status: "pending", providerReference: checkout.providerReference, createdAt: FieldValue.serverTimestamp() });
   return { status: "pending", checkoutUrl: checkout.url };
 });
 
-export const createListingBoostCheckout = onCall({ enforceAppCheck: true }, async (request) => {
+export const createListingBoostCheckout = onCall({ enforceAppCheck: true, region: "europe-west1" }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Önce hesabınıza giriş yapın.");
   if (request.auth.token.email_verified !== true) throw new HttpsError("failed-precondition", "E-posta adresinizi doğrulayın.");
   const uid = request.auth.uid;

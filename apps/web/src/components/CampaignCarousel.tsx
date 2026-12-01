@@ -1,26 +1,43 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { collection, limit, onSnapshot, orderBy, query, where, type Timestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { useClock } from "@/lib/session";
 
-type Campaign = { id: string; title: string; subtitle?: string; imageUrl?: string; targetUrl?: string; buttonLabel?: string; startsAt?: { toDate(): Date }; endsAt?: { toDate(): Date }; placement?: string; kind?: "announcement" | "advertisement" };
+type Campaign = {
+  id: string; title: string; subtitle?: string; imageUrl?: string; targetUrl?: string; buttonLabel?: string;
+  startsAt?: Timestamp; endsAt?: Timestamp; placement?: string; kind?: "announcement" | "advertisement";
+};
+
 export default function CampaignCarousel({ placement = "home-slider" }: { placement?: string }) {
-  const [items, setItems] = useState<Campaign[]>([]); const [active, setActive] = useState(0);
+  const [items, setItems] = useState<Campaign[]>([]);
+  const [active, setActive] = useState(0);
+  const now = useClock();
   useEffect(() => {
     if (!db) return;
-    getDocs(query(collection(db, "campaigns"), where("status", "==", "active"), orderBy("priority", "desc"), limit(8)))
-      .then((snapshot) => {
-        const now = Date.now();
-        setItems(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Campaign)
-          .filter((x) => (!x.placement || x.placement === placement) && (!x.startsAt || x.startsAt.toDate().getTime() <= now) && (!x.endsAt || x.endsAt.toDate().getTime() > now)));
-      }).catch(() => setItems([]));
-  }, [placement]);
-  if (!items.length) return null;
-  const campaign = items[active % items.length];
-  const href = campaign.targetUrl && (campaign.targetUrl.startsWith("/") || campaign.targetUrl.startsWith("https://")) ? campaign.targetUrl : "/ilanlar";
-  return <section className="campaign-wrap container" aria-label="Öne çıkan duyurular"><article className="campaign-slide" style={campaign.imageUrl ? { backgroundImage: `linear-gradient(90deg,#14283de8,#14283d80),url("${campaign.imageUrl.replaceAll('"', '')}")` } : undefined}>
-    <div><span className="eyebrow">{campaign.kind === "advertisement" ? "SPONSORLU" : "PALETÇİM'DE ÖNE ÇIKANLAR"}</span><h2>{campaign.title}</h2><p>{campaign.subtitle}</p><Link className="button white-button" href={href}>{campaign.buttonLabel || "İncele"} <b>→</b></Link></div>
-    {items.length > 1 && <div className="campaign-controls"><button aria-label="Önceki banner" onClick={() => setActive((active + items.length - 1) % items.length)}>‹</button><span>{active + 1} / {items.length}</span><button aria-label="Sonraki banner" onClick={() => setActive((active + 1) % items.length)}>›</button></div>}
-  </article></section>;
+    return onSnapshot(query(collection(db, "campaigns"), where("status", "==", "active"), orderBy("priority", "desc"), limit(24)),
+      (snap) => setItems(snap.docs.map((row) => ({ ...row.data(), id: row.id }) as Campaign)),
+      () => setItems([]));
+  }, []);
+  const current = items.filter((item) => (!item.placement || item.placement === placement) &&
+    (!item.startsAt || item.startsAt.toMillis() <= now) && (!item.endsAt || item.endsAt.toMillis() > now));
+  if (!current.length) return null;
+  const campaign = current[active % current.length];
+  const target = campaign.targetUrl ?? "";
+  const href = /^\/(?![/\\])/.test(target) || /^https:\/\//.test(target) ? target : "/ilanlar";
+  const image = campaign.imageUrl && /^https:\/\/[^"()\\\s]+$/.test(campaign.imageUrl) ? campaign.imageUrl : "";
+  const style = image ? { backgroundImage: 'linear-gradient(90deg,#112318ef,#1123188a),url("' + image + '")' } : undefined;
+  return <section className="campaign-wrap container" aria-label="Öne çıkan kampanyalar">
+    <article className="campaign-slide" style={style}>
+      <div><span className="eyebrow">{campaign.kind === "advertisement" ? "Sponsorlu" : "Duyuru"}</span>
+        <h2>{campaign.title}</h2><p>{campaign.subtitle}</p><Link className="button white-button" href={href}>{campaign.buttonLabel || "İncele"}</Link>
+      </div>
+      {current.length > 1 && <div className="campaign-controls">
+        <button type="button" aria-label="Önceki kampanya" onClick={() => setActive((n) => (n + current.length - 1) % current.length)}>‹</button>
+        <button type="button" aria-label="Sonraki kampanya" onClick={() => setActive((n) => (n + 1) % current.length)}>›</button>
+      </div>}
+    </article>
+  </section>;
 }

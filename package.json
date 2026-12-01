@@ -5,15 +5,20 @@
   "packageManager": "pnpm@10.12.1",
   "engines": { "node": ">=22.13.0" },
   "scripts": {
-    "dev": "turbo dev",
-    "build": "turbo build",
-    "lint": "turbo lint",
-    "typecheck": "turbo typecheck",
-    "dev:web": "pnpm --filter @paletcim/web dev",
-    "dev:api": "pnpm --filter @paletcim/api start:dev",
-    "dev:mobile": "pnpm --filter @paletcim/mobile start",
-    "firebase:emulators": "pnpm dlx firebase-tools@15.34.2 emulators:start",
-    "firebase:deploy:rules": "pnpm dlx firebase-tools@15.34.2 deploy --only firestore:rules,firestore:indexes,storage"
+    "dev": "corepack pnpm --parallel -r run --if-present dev",
+    "build": "corepack pnpm -r run --if-present build",
+    "lint": "corepack pnpm -r run --if-present lint",
+    "typecheck": "corepack pnpm -r run --if-present typecheck",
+    "dev:web": "corepack pnpm --filter @paletcim/web dev",
+    "dev:api": "corepack pnpm --filter @paletcim/api start:dev",
+    "dev:mobile": "corepack pnpm --filter @paletcim/mobile start",
+    "dev:mobile-web": "corepack pnpm --filter @paletcim/mobile web --localhost --port 8081",
+    "dev:admin": "corepack pnpm --filter @paletcim/admin dev",
+    "dev:emulators": "corepack pnpm dlx firebase-tools@15.34.2 emulators:start --project demo-paletcim --only auth,firestore,functions,storage",
+    "seed:demo": "node infrastructure/functions/scripts/seed-demo.cjs",
+    "test:emulator": "node --test tests/marketplace.emulator.test.cjs",
+    "firebase:emulators": "corepack pnpm dlx firebase-tools@15.34.2 emulators:start",
+    "firebase:deploy:rules": "corepack pnpm dlx firebase-tools@15.34.2 deploy --only firestore:rules,firestore:indexes,storage"
   },
   "devDependencies": { "turbo": "2.5.4", "typescript": "5.8.3" }
 }

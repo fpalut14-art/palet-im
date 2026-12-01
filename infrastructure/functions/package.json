@@ -3,7 +3,7 @@
   "private": true,
   "engines": { "node": "22" },
   "main": "lib/index.js",
-  "scripts": { "build": "tsc", "deploy": "pnpm dlx firebase-tools@15.34.2 deploy --only functions" },
+  "scripts": { "build": "tsc", "typecheck": "tsc --noEmit", "deploy": "corepack pnpm dlx firebase-tools@15.34.2 deploy --only functions" },
   "dependencies": { "firebase-admin": "14.5.0", "firebase-functions": "7.4.0" },
   "devDependencies": { "typescript": "5.8.3" }
 }
